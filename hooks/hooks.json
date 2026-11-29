@@ -14,7 +14,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^mcp__(plugin_conscius_)?conscius__conscius_propose$",
+        "matcher": "^mcp__.+__conscius_propose$",
         "hooks": [
           {
             "type": "command",

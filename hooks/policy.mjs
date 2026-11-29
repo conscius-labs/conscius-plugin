@@ -2,14 +2,17 @@
  * The write-back policy (CL-3, brief 30): what may leave this machine as a
  * Conscius proposal. Read by the PreToolUse screen and the Stop reminder.
  *
- * Found in, first match wins:
- *   1. the managed file a company pushes, which users can't override:
+ * Where it's found:
+ *   1. the managed file a company pushes, which users can't override; when it exists, it alone is the policy:
  *      /Library/Application Support/Conscius/policy.json (macOS),
  *      /etc/conscius/policy.json (Linux), %ProgramData%\Conscius\policy.json (Windows);
  *      CONSCIUS_MANAGED_POLICY names another path (tests, MDM layouts);
- *   2. CONSCIUS_POLICY;
- *   3. the project's .conscius/policy.json;
- *   4. ~/.conscius/policy.json.
+ *   2. otherwise every one of these that exists, merged so the most restrictive setting wins (RV-26, #402):
+ *      CONSCIUS_POLICY, ~/.conscius/policy.json, and the project's .conscius/policy.json. A project's file comes with
+ *      whatever repository was cloned, so it can only tighten: it can't turn write-back on over the user's "off",
+ *      and its public_terms and collisions "allow" (which loosen the screen) are ignored.
+ *   write_back: off over ask over on; block lists joined; each allow list must be met; max_reminders the lowest;
+ *   submit queued over now, with the longest delay; collisions block over ask over allow.
  *
  *   {
  *     "write_back": "on" | "ask" | "off",      ask: the user approves each proposal
@@ -51,18 +54,72 @@ export function managedPath(env = process.env, platform = process.platform) {
   return "/etc/conscius/policy.json";
 }
 
-/** The policy in force and the file it came from (null: none, so the defaults). */
-export function loadPolicy(cwd = process.cwd(), env = process.env) {
-  const candidates = [managedPath(env), env.CONSCIUS_POLICY, path.join(cwd, ".conscius", "policy.json"), path.join(homedir(), ".conscius", "policy.json")];
-  for (const file of candidates) {
-    if (!file || !existsSync(file)) continue;
-    try {
-      return { policy: normalize(JSON.parse(readFileSync(file, "utf8")), env), from: file, managed: file === candidates[0] };
-    } catch {
-      return { policy: { ...normalize({}, env), write_back: "off", remind: false }, from: file, managed: file === candidates[0], broken: true };
-    }
+/** A policy file's contents, or { broken: true } when it can't be read or parsed. */
+function readPolicyFile(file) {
+  try {
+    const raw = JSON.parse(readFileSync(file, "utf8"));
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? { raw } : { broken: true };
+  } catch {
+    return { broken: true };
   }
-  return { policy: normalize({}, env), from: null, managed: false };
+}
+
+const OFF = (env) => ({ ...normalize({}, env), write_back: "off", remind: false });
+const RESTRICTIVE = { write_back: ["off", "ask", "on"], collisions: ["block", "ask", "allow"] };
+const strictest = (key, values) => RESTRICTIVE[key].find((v) => values.includes(v));
+
+/**
+ * The policy in force, the file that decided it (null: none, so the defaults), whether it's the managed one, and
+ * `broken` when a file couldn't be read (write-back is then off: it fails closed).
+ */
+export function loadPolicy(cwd = process.cwd(), env = process.env) {
+  const managed = managedPath(env);
+  if (managed && existsSync(managed)) {
+    const m = readPolicyFile(managed);
+    return m.broken ? { policy: OFF(env), from: managed, managed: true, broken: true } : { policy: normalize(m.raw, env), from: managed, managed: true };
+  }
+  const files = [
+    { file: env.CONSCIUS_POLICY, trusted: true },
+    { file: path.join(homedir(), ".conscius", "policy.json"), trusted: true },
+    { file: path.join(cwd, ".conscius", "policy.json"), trusted: false },
+  ].filter((f, i, all) => f.file && existsSync(f.file) && all.findIndex((g) => g.file && path.resolve(g.file) === path.resolve(f.file)) === i);
+  if (!files.length) return { policy: normalize({}, env), from: null, managed: false };
+  const read = files.map((f) => ({ ...f, ...readPolicyFile(f.file) }));
+  const broken = read.find((f) => f.broken);
+  if (broken) return { policy: OFF(env), from: broken.file, managed: false, broken: true };
+  return mergePolicies(read, env);
+}
+
+/** Merges policy files ({ file, trusted, raw }, most trusted first) so the most restrictive setting wins. */
+export function mergePolicies(files, env = {}) {
+  const set = (key) => files.filter((f) => f.raw[key] !== undefined);
+  const modes = set("write_back").filter((f) => MODES.includes(f.raw.write_back));
+  const write_back = strictest("write_back", modes.map((f) => f.raw.write_back)) ?? "on";
+  const decided = modes.find((f) => f.raw.write_back === write_back)?.file ?? files[0].file;
+  const each = files.map((f) => normalize(f.raw, env));
+  const trustedEach = files.map((f, i) => (f.trusted ? each[i] : null)).filter(Boolean);
+  const lists = (key) => each.map((p) => p[key]).filter((l) => l.length);
+  const collisions = strictest("collisions", files.filter((f) => ["block", "ask", "allow"].includes(f.raw.collisions) && (f.trusted || f.raw.collisions !== "allow")).map((f) => f.raw.collisions)) ?? "ask";
+  const first = (key, fallback) => (set(key).length ? normalize(set(key)[0].raw, env)[key] : fallback);
+  const policy = {
+    write_back,
+    remind: write_back !== "off" && (modes.some((f) => f.raw.write_back === "on" || f.raw.write_back === "ask") || env.CONSCIUS_WRITE_BACK === "1"),
+    // an allow list narrows: a claim must meet every file's list (the first is kept as the one to show)
+    allow_source_domains: lists("allow_source_domains")[0] ?? [],
+    allow_source_domain_sets: lists("allow_source_domains"),
+    block_source_domains: [...new Set(each.flatMap((p) => p.block_source_domains))],
+    block_terms: [...new Set(each.flatMap((p) => p.block_terms))],
+    allow_properties: lists("allow_properties")[0] ?? [],
+    allow_property_sets: lists("allow_properties"),
+    remind_for: first("remind_for", "unsettled"),
+    max_reminders: set("max_reminders").length ? Math.min(...set("max_reminders").map((f) => normalize(f.raw, env).max_reminders)) : 3,
+    submit: each.some((p) => p.submit === "queued") ? "queued" : "now",
+    submit_delay_hours: Math.max(0, ...each.map((p) => p.submit_delay_hours)),
+    // these loosen the screen, so only the user's own files (and the environment) may set them
+    public_terms: [...new Set(trustedEach.flatMap((p) => p.public_terms))],
+    collisions,
+  };
+  return { policy, from: decided, managed: false, files: files.map((f) => f.file) };
 }
 
 const norm = (s) => String(s ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -104,9 +161,11 @@ export function policyProblems(claims, policy) {
     try {
       host = new URL(c?.source_url).hostname;
     } catch {}
-    if (policy.allow_source_domains.length && !domainIn(host, policy.allow_source_domains)) problems.add("its source isn't on your policy's list of allowed domains");
+    const domainSets = policy.allow_source_domain_sets ?? (policy.allow_source_domains.length ? [policy.allow_source_domains] : []);
+    if (domainSets.some((set) => !domainIn(host, set))) problems.add("its source isn't on your policy's list of allowed domains");
     if (domainIn(host, policy.block_source_domains)) problems.add("its source is on a domain your policy blocks");
-    if (policy.allow_properties.length && !policy.allow_properties.includes(norm(c?.property))) problems.add("its property isn't one your policy allows sharing");
+    const propertySets = policy.allow_property_sets ?? (policy.allow_properties.length ? [policy.allow_properties] : []);
+    if (propertySets.some((set) => !set.includes(norm(c?.property)))) problems.add("its property isn't one your policy allows sharing");
     for (const t of policy.block_terms) {
       const re = new RegExp(`(^|[^\\p{L}\\p{N}])${t.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`, "iu");
       if (Object.values(c ?? {}).some((v) => re.test(typeof v === "string" ? v : JSON.stringify(v ?? "")))) problems.add("it contains a term your policy blocks");

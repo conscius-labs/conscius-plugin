@@ -27,7 +27,7 @@
  */
 import { loadPolicy } from "../hooks/policy.mjs";
 import { consciusTool, log, remindFor, resultText } from "../hooks/reminder-core.mjs";
-import { screenProposal } from "../hooks/screen-proposal.mjs";
+import { SCREEN_FAILED, screenSafely } from "../hooks/screen-proposal.mjs";
 
 /** OpenCode's web tools (core/src/tool/plugin: webfetch, websearch), and shell commands that fetch a URL. */
 const WEB = new Set(["webfetch", "websearch"]);
@@ -54,11 +54,14 @@ export function idleAnswer(event, calls, { policy }) {
   return fire ? { text: reason, counts } : { counts };
 }
 
-/** The screen's answer for an execute.before event: null to let it through, or the message to reject it with. */
+/**
+ * The screen's answer for an execute.before event: null to let it through, or the message to reject it with. A
+ * proposal the screen couldn't check is rejected (RV-26). A tool hook can't ask, so "ask" is a rejection too.
+ */
 export async function screenAnswer(event, cwd) {
   if (consciusTool(event.tool) !== "propose") return null;
-  const v = await screenProposal({ tool_name: event.tool, tool_input: event.input ?? {}, cwd, session_id: event.sessionID }, { canAsk: false }).catch(() => null);
-  return v?.decision === "deny" ? v.reason : null;
+  const v = await screenSafely({ tool_name: event.tool, tool_input: event.input ?? {}, cwd, session_id: event.sessionID }, { canAsk: false });
+  return v?.decision === "deny" || v?.decision === "ask" ? v.reason : null;
 }
 
 export default {
@@ -75,7 +78,12 @@ export default {
       } catch {} // a hook that fails must never get in the agent's way
     });
     await ctx.tool.hook("execute.before", async (event) => {
-      const reason = await screenAnswer(event, cwd).catch(() => null);
+      let reason;
+      try {
+        reason = await screenAnswer(event, cwd);
+      } catch {
+        reason = consciusTool(event?.tool) === "propose" ? SCREEN_FAILED : null; // fails closed for proposals only
+      }
       if (reason) throw new Error(reason);
     });
     await ctx.session.hook("experimental.idle", async (event) => {

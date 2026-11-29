@@ -3,18 +3,15 @@
  * path but don't document its format (cursor.com/docs/agent/hooks, checked
  * 2026-10-26), so the adapter keeps its own: afterMCPExecution and
  * postToolUse append each Conscius or web call, normalized as
- * reminder-core.mjs's decide() wants, to a file in the temp folder named by
+ * reminder-core.mjs's decide() wants, to a file in ~/.conscius/calls/ (RV-26) named by
  * a hash of the conversation ID; the stop hook reads it. It holds what the
  * transcript would (the lookups' words and answers), stays on this machine,
  * and is deleted when the conversation's reminder cap is reached.
  */
-import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { consciusTool, resultText } from "../hooks/reminder-core.mjs";
+import { readFileSync, rmSync } from "node:fs";
+import { appendPrivate, callLogFile, consciusTool, resultText, webInput } from "../hooks/reminder-core.mjs";
 
-export const callsFile = (conversationId) => path.join(tmpdir(), `conscius-cursor-${createHash("sha256").update(String(conversationId ?? "")).digest("hex").slice(0, 16)}.jsonl`);
+export const callsFile = (conversationId) => callLogFile("cursor", conversationId);
 
 const parse = (s) => {
   if (s && typeof s === "object") return s;
@@ -36,15 +33,15 @@ export function callOf(event) {
   }
   const name = String(event.tool_name ?? "");
   if (/^MCP:/.test(name)) return null; // counted by afterMCPExecution, which has the result
-  if (name === "Shell") return FETCH.test(parse(event.tool_input).command ?? String(event.tool_input ?? "")) ? { tool: "web", input: parse(event.tool_input) } : null;
+  if (name === "Shell") return FETCH.test(parse(event.tool_input).command ?? String(event.tool_input ?? "")) ? { tool: "web", input: webInput(event.tool_input) } : null;
   if (name === "Grep") return null;
-  return WEB.test(name) ? { tool: "web", input: parse(event.tool_input) } : null;
+  return WEB.test(name) ? { tool: "web", input: webInput(event.tool_input) } : null;
 }
 
 export function record(event) {
   const call = callOf(event);
   if (!call || !event.conversation_id) return false;
-  appendFileSync(callsFile(event.conversation_id), JSON.stringify(call) + "\n");
+  appendPrivate(callsFile(event.conversation_id), JSON.stringify(call));
   return true;
 }
 

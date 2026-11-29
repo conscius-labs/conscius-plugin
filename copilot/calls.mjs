@@ -3,17 +3,14 @@
  * transcript path but its docs don't describe the file (docs.github.com
  * copilot/reference/hooks-configuration, checked 2026-10-31), so, as for
  * Cursor, postToolUse appends each Conscius or web call, normalized as
- * reminder-core.mjs's decide() wants, to a file in the temp folder named by a
+ * reminder-core.mjs's decide() wants, to a file in ~/.conscius/calls/ (RV-26) named by a
  * hash of the session ID; agentStop reads it. It stays on this machine and is
  * deleted when the session's reminder cap is reached.
  */
-import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { consciusTool, resultText } from "../hooks/reminder-core.mjs";
+import { readFileSync, rmSync } from "node:fs";
+import { appendPrivate, callLogFile, consciusTool, resultText, webInput } from "../hooks/reminder-core.mjs";
 
-export const callsFile = (sessionId) => path.join(tmpdir(), `conscius-copilot-${createHash("sha256").update(String(sessionId ?? "")).digest("hex").slice(0, 16)}.jsonl`);
+export const callsFile = (sessionId) => callLogFile("copilot", sessionId);
 
 const parse = (s) => {
   if (s && typeof s === "object") return s;
@@ -40,15 +37,15 @@ export function callOf(event) {
   const { toolName, toolArgs, result } = fields(event);
   const tool = consciusTool(toolName);
   if (tool) return { tool, input: toolArgs, result: resultText(result) };
-  if (toolName === "bash" || toolName === "powershell") return FETCH.test(toolArgs.command ?? "") ? { tool: "web", input: toolArgs } : null;
-  return WEB.has(toolName) ? { tool: "web", input: toolArgs } : null;
+  if (toolName === "bash" || toolName === "powershell") return FETCH.test(toolArgs.command ?? "") ? { tool: "web", input: webInput(toolArgs) } : null;
+  return WEB.has(toolName) ? { tool: "web", input: webInput(toolArgs) } : null;
 }
 
 export function record(event) {
   const call = callOf(event);
   const { sessionId } = fields(event);
   if (!call || !sessionId) return false;
-  appendFileSync(callsFile(sessionId), JSON.stringify(call) + "\n");
+  appendPrivate(callsFile(sessionId), JSON.stringify(call));
   return true;
 }
 

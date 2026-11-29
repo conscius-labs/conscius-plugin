@@ -13,8 +13,9 @@ import { loadPolicy } from "./policy.mjs";
 import { consciusTool, log, isMain, remindFor } from "./reminder-core.mjs";
 
 const WEB = /^(WebSearch|WebFetch)$/;
-// A server added with `claude mcp add` is mcp__conscius__…; the plugin's own is mcp__plugin_conscius_conscius__….
-const CONSCIUS_SERVER = /^mcp__(?:plugin_conscius_)?conscius__/;
+// Any server's Conscius tools (CL-19): `claude mcp add` makes mcp__conscius__…, the plugin mcp__plugin_conscius_conscius__…,
+// and the claude.ai connector mcp__claude_ai_Conscius__… (named after its display name).
+const CONSCIUS_SERVER = /^mcp__.+__conscius_(lookup|search|propose|wanted)$/;
 
 /** Claude Code's transcript JSONL as the shared list of tool calls. */
 export function claudeCalls(lines) {

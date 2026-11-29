@@ -9,13 +9,17 @@
  * of "ask" refuses and says why.
  */
 import { readFileSync } from "node:fs";
-import { screenProposal } from "../hooks/screen-proposal.mjs";
+import { SCREEN_FAILED, screenSafely } from "../hooks/screen-proposal.mjs";
 
+// A proposal the screen couldn't check is denied (RV-26): unreadable input, a crash or a timeout.
+let raw = "";
 let event;
 try {
-  event = JSON.parse(readFileSync(0, "utf8"));
+  raw = readFileSync(0, "utf8");
+  event = JSON.parse(raw);
 } catch {}
-if (event && /(?:^|_)conscius_propose$/.test(event.tool_name ?? "")) {
-  const v = await screenProposal(event, { canAsk: false });
+if (!event && /conscius_propose/.test(raw)) process.stdout.write(JSON.stringify({ decision: "deny", reason: SCREEN_FAILED }));
+else if (event && /(?:^|_)conscius_propose$/.test(event.tool_name ?? "")) {
+  const v = await screenSafely(event, { canAsk: false });
   if (v) process.stdout.write(JSON.stringify({ decision: "deny", reason: v.reason }));
 }

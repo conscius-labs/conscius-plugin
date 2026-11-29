@@ -58,8 +58,17 @@ export const SECRETS = [
   ["a password or token assignment", /\b(password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token)\s*[:=]\s*\S{6,}/i],
 ];
 
-// A server added with `claude mcp add` is mcp__conscius__…; the plugin's own is mcp__plugin_conscius_conscius__…. Keep in step with hooks.json.
-const PROPOSE = /^mcp__(?:plugin_conscius_)?conscius__conscius_propose$/;
+// Any server's conscius_propose (CL-19): `claude mcp add` makes mcp__conscius__…, the plugin mcp__plugin_conscius_conscius__…,
+// and the claude.ai connector mcp__claude_ai_Conscius__…, which headless runs use when both are on and whose name
+// follows the connector's display name. Keep in step with hooks.json.
+const PROPOSE = /^mcp__.+__conscius_propose$/;
+
+/** RV-26: the DNS lookups' shared budget, and the whole screen's deadline, under the hooks' 10-second limit. */
+const DNS_BUDGET_MS = 2000;
+export const SCREEN_DEADLINE_MS = 8000;
+/** What a proposal gets when the screen itself can't run: it fails closed, since only it knows who the user is. */
+export const SCREEN_FAILED =
+  "Conscius's privacy screen couldn't check this proposal on this machine, so nothing was sent. Don't retry it in this session; tell the user the screen failed.";
 
 function git(cwd, ...args) {
   try {
@@ -104,9 +113,11 @@ export function privateTerms(cwd, env = process.env, policy = null) {
     const v = String(value ?? "").trim();
     if (v.length >= min && !publicTerms.has(fold(v))) out.push([kind, v, riskOf(kind, v)]);
   };
-  add("your email address", git(cwd, "config", "user.email"));
+  // RV-26: one read of the three settings (each git call can take up to its 2-second timeout)
+  const conf = Object.fromEntries(git(cwd, "config", "--get-regexp", "^(user\\.(email|name)|remote\\.origin\\.url)$").split("\n").filter(Boolean).map((l) => [l.slice(0, l.indexOf(" ")), l.slice(l.indexOf(" ") + 1)]));
+  add("your email address", conf["user.email"]);
   add("your email address", env.GIT_AUTHOR_EMAIL);
-  const name = git(cwd, "config", "user.name");
+  const name = conf["user.name"] ?? "";
   if (/\s/.test(name)) add("your name", name); // a full name; a single word is often a handle shared with real things
   try {
     add("your login name", userInfo().username, 4);
@@ -115,7 +126,7 @@ export function privateTerms(cwd, env = process.env, policy = null) {
   add("the current folder's path", cwd, 6);
   const top = git(cwd, "rev-parse", "--show-toplevel");
   add("the repository's name", top && path.basename(top), 6);
-  const origin = git(cwd, "remote", "get-url", "origin");
+  const origin = conf["remote.origin.url"] ?? "";
   add("the repository's name", origin && path.basename(origin).replace(/\.git$/, ""), 6);
   add("the repository's owner", /[:/]([^/:]+)\/[^/]+$/.exec(origin)?.[1], 4);
   for (const t of String(env.CONSCIUS_PRIVATE_TERMS ?? "").split(",")) add("a term in CONSCIUS_PRIVATE_TERMS", t, 3);
@@ -140,8 +151,9 @@ export function privateHost(host) {
  * (an intranet site under a public-looking name). A lookup that fails or
  * takes over 2 s doesn't block: the name check above still ran.
  */
-export async function privateSources(claims, resolve = (h) => lookup(h, { all: true })) {
+export async function privateSources(claims, resolve = (h) => lookup(h, { all: true }), budgetMs = DNS_BUDGET_MS) {
   const out = new Set();
+  const names = new Set();
   for (const c of claims) {
     let host;
     try {
@@ -149,14 +161,14 @@ export async function privateSources(claims, resolve = (h) => lookup(h, { all: t
     } catch {
       continue;
     }
-    if (privateHost(host)) {
-      out.add("its source is a private or local host");
-      continue;
-    }
-    if (/^[\d.]+$|:/.test(host)) continue;
-    const addrs = await Promise.race([resolve(host).catch(() => []), new Promise((r) => setTimeout(() => r([]), 2000).unref())]);
-    if (addrs.some((a) => privateHost(a.address ?? String(a)))) out.add("its source resolves to a private address (an intranet site?)");
+    if (privateHost(host)) out.add("its source is a private or local host");
+    else if (!/^[\d.]+$|:/.test(host)) names.add(host);
   }
+  // RV-26: every name at once under one budget (a call can carry 20 claims; one at a time could pass the hook's limit)
+  let timer;
+  const deadline = new Promise((r) => (timer = setTimeout(r, budgetMs)));
+  const answers = await Promise.all([...names].map((h) => Promise.race([resolve(h).catch(() => []), deadline.then(() => [])]))).finally(() => clearTimeout(timer));
+  if (answers.some((addrs) => addrs.some((a) => privateHost(a.address ?? String(a))))) out.add("its source resolves to a private address (an intranet site?)");
   return [...out];
 }
 
@@ -356,19 +368,44 @@ export async function screenProposal(event, { canAsk = true } = {}) {
   return null;
 }
 
+/**
+ * RV-26: the screen, or a denial when it throws or runs past its deadline. Every adapter calls this, so a proposal
+ * the screen couldn't check is never sent (the harnesses let a call through when a hook crashes or times out).
+ */
+export async function screenSafely(event, { canAsk = true, deadlineMs = SCREEN_DEADLINE_MS, screen = screenProposal } = {}) {
+  let timer;
+  try {
+    return await Promise.race([
+      screen(event, { canAsk }),
+      new Promise((_, reject) => {
+        // not unref'd: a screen waiting on nothing else would otherwise end the process with no answer at all
+        timer = setTimeout(() => reject(new Error(`the screen took over ${deadlineMs / 1000} s`)), deadlineMs);
+      }),
+    ]);
+  } catch (err) {
+    return { decision: "deny", reason: SCREEN_FAILED, failed: String(err?.message ?? err).slice(0, 200) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Claude Code's PreToolUse answer for a verdict. Codex reads the same shape (../codex/README.md). */
 export const preToolUseAnswer = (v) => (v ? { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: v.decision, permissionDecisionReason: v.reason } } : null);
 
 /** Reads a PreToolUse event on stdin and writes the answer; shared by the Claude Code and Codex hooks. */
 export async function runPreToolUse(isPropose, { canAsk = true } = {}) {
+  let raw = "";
   let event;
   try {
-    event = JSON.parse(readFileSync(0, "utf8"));
+    raw = readFileSync(0, "utf8");
+    event = JSON.parse(raw);
   } catch {
-    return; // nothing to judge; let the harness carry on
+    // nothing to judge; a call that names a proposal is refused all the same (RV-26), anything else carries on
+    if (/conscius_propose/.test(raw)) process.stdout.write(JSON.stringify(preToolUseAnswer({ decision: "deny", reason: SCREEN_FAILED })));
+    return;
   }
   if (!isPropose(event.tool_name ?? "")) return;
-  const answer = preToolUseAnswer(await screenProposal(event, { canAsk }));
+  const answer = preToolUseAnswer(await screenSafely(event, { canAsk }));
   if (answer) process.stdout.write(JSON.stringify(answer));
 }
 

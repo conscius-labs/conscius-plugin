@@ -99,14 +99,16 @@ Installing this doesn't stop an agent from proposing on its own: the reminder is
 
 With a key there's a second, server-side setting: a person's choice on the console's Account page, and a company's rule or default. Sharing is on until one of them turns it off, and nobody is asked up front. The plugin's policy applies first, on the machine.
 
-A JSON file decides what may be proposed from this machine. The first one found wins:
+A JSON file decides what may be proposed from this machine. A company's managed file, when there is one, is the whole policy. Otherwise every file below that exists counts, and the most restrictive setting wins, so a project's file (which comes with whatever repository you cloned) can only tighten yours:
 
 | Where | For |
 |---|---|
 | `/Library/Application Support/Conscius/policy.json` (macOS), `/etc/conscius/policy.json` (Linux), `%ProgramData%\Conscius\policy.json` (Windows) | A company's managed policy. Users can't override it. |
 | `CONSCIUS_POLICY` | A file named in the environment |
-| `.conscius/policy.json` in the project | One project |
 | `~/.conscius/policy.json` | One person |
+| `.conscius/policy.json` in the project | One project; it can tighten the others, never loosen them |
+
+Merged, `write_back` takes the strictest (`off`, then `ask`, then `on`), block lists are joined, a claim must meet every file's allow list, `max_reminders` takes the lowest, `submit: "queued"` wins with the longest delay, and `collisions` takes the strictest. `public_terms` and `collisions: "allow"`, which loosen the screen, count only from your own file or `CONSCIUS_POLICY`. A file that can't be read turns write-back off.
 
 ```json
 {

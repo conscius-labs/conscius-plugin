@@ -30,8 +30,9 @@ import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node
 import { homedir } from "node:os";
 import path from "node:path";
 import { isMain } from "./hooks/reminder-core.mjs";
+import { fileURLToPath } from "node:url";
 
-const HERE = path.dirname(new URL(import.meta.url).pathname);
+const HERE = path.dirname(fileURLToPath(import.meta.url)); // a path, not a URL's percent-encoded form (RV-26)
 const MCP_URL = "https://mcp.consci.us/mcp";
 /** The line --instructions adds. Codex's names where to find deferred tools; Gemini lists MCP tools up front. */
 export const INSTRUCTION = {
@@ -112,13 +113,22 @@ export function opencodeConfig(existing = {}) {
   };
 }
 
+/** Gemini CLI's entry for the server, in the current shape: `url` and `type: "http"`, never the deprecated `httpUrl`. */
+export function geminiServer(entry = null) {
+  if (!entry) return { url: MCP_URL, type: "http" };
+  if (!("httpUrl" in entry)) return entry;
+  const { httpUrl, ...rest } = entry;
+  return { ...rest, url: rest.url ?? httpUrl, type: rest.type ?? "http" };
+}
+
 /** Gemini CLI's settings.json: the MCP server and the hooks (timeouts in milliseconds). */
 export function geminiConfig(existing = {}) {
   return {
     ...existing,
-    // A conscius entry already there is left as it is: `gemini mcp add` writes `url` and `type`, and an added `httpUrl`
-    // would win over them, moving a signed-in /mcp/account entry back to the anonymous address.
-    mcpServers: { ...existing.mcpServers, conscius: existing.mcpServers?.conscius ?? { httpUrl: MCP_URL } },
+    // A conscius entry already there keeps its address: `gemini mcp add` writes `url` and `type`. Gemini CLI has
+    // deprecated `httpUrl` and lets it win over `url` (CL-17), so an entry an older installer wrote with it moves to
+    // `url` and `type: "http"`, and one with both drops `httpUrl` (keeping `url`, which may be /mcp/account).
+    mcpServers: { ...existing.mcpServers, conscius: geminiServer(existing.mcpServers?.conscius) },
     hooks: merge(existing.hooks, {
       AfterAgent: [{ hooks: [{ type: "command", name: "conscius-reminder", command: cmd("gemini/after-agent.mjs"), timeout: 10000 }] }],
       BeforeTool: [{ matcher: "conscius_propose$", hooks: [{ type: "command", name: "conscius-screen", command: cmd("gemini/before-tool.mjs"), timeout: 10000 }] }],

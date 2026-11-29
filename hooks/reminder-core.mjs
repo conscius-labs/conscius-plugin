@@ -20,10 +20,40 @@
  * anything itself, and it repeats the rules about what may not be proposed.
  */
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { appendFileSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+/**
+ * RV-26: where the Cursor and Copilot adapters keep a session's calls: ~/.conscius/calls/ (CONSCIUS_CALLS moves it),
+ * readable by this user alone, not the shared temp folder. Named by a hash of the session's ID.
+ */
+export function callLogFile(prefix, sessionId, env = process.env) {
+  const dir = env.CONSCIUS_CALLS || path.join(homedir(), ".conscius", "calls");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return path.join(dir, `${prefix}-${createHash("sha256").update(String(sessionId ?? "")).digest("hex").slice(0, 16)}.jsonl`);
+}
+
+/** Appends one line to a call log, created readable by this user alone. */
+export const appendPrivate = (file, line) => appendFileSync(file, line + "\n", { mode: 0o600 });
+
+/**
+ * What a web call's log keeps: only the addresses it fetched, as origin and path (no query string, which can carry a
+ * token), which is all the reminder reads (ownPagesOnly). Never the shell command around them ("curl -H
+ * 'Authorization: …' https://…").
+ */
+export function webInput(input) {
+  const urls = (JSON.stringify(input ?? "").match(/https?:\/\/[^\s"'<>\\]+/g) ?? []).map((u) => {
+    try {
+      const x = new URL(u);
+      return x.origin + x.pathname;
+    } catch {
+      return null;
+    }
+  });
+  return { urls: [...new Set(urls.filter(Boolean))].slice(0, 20) };
+}
 
 /**
  * A lookup left something to verify: the thing wasn't found, a property had
@@ -66,7 +96,7 @@ export function reminderText(unsettled, { proposeHint = "conscius_propose (load 
   return [
     `Before you finish: Conscius was missing or unsure about ${items.slice(0, 4).join("; ")}${more}, and you then checked the web.`,
     `If you only saw search results, open the best source page now (one fetch) and check the fact there. For each fact a page you opened confirms, propose it now with ${proposeHint}: subject, property, value, source_url, and the sentence on the page that states it. If your fetch tool gave you a summary rather than the page's own words, fetch the page again and ask it to quote that sentence exactly. One call stores it.`,
-    "Don't propose anything from memory, or from a search result that doesn't show the page's own sentence, from pages behind a login, or about private individuals. If a page contradicts your answer, tell the user. If there's nothing to propose, or conscius_propose isn't available or is refused, finish without repeating your answer; never look for another way to send it.",
+    "Don't propose anything from memory, or from a search result that doesn't show the page's own sentence, from pages behind a login, or about people beyond their birth and death and an adult's results in public competitions and awards. If a page contradicts your answer, tell the user. If there's nothing to propose, or conscius_propose isn't available or is refused, finish without repeating your answer; never look for another way to send it.",
     ...(last ? ["This is the last such reminder in this session."] : []),
   ].join(" ");
 }
