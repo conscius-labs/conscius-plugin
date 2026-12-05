@@ -32,15 +32,15 @@ Never present a reported, contested or stale value, or a low-trust record, as se
 
 If you read a fact on a public web page that Conscius was missing, or had as reported, contested, stale or only a record, propose it. **One call stores it:**
 
-- Call `conscius_propose` with `mode: "submit"`, one claim per fact: `subject`, `property`, `value`, `source_url` (the page you read), and `supporting_text` (the sentence on the page that states it, copied exactly). When a lookup result includes `to_propose`, fill that in. If the value holds only for one plan, tier, auth mode, mode or region (Hobby vs Pro, test mode, unauthenticated), put that in `plan`, not in the property's words.
-- If your fetch tool gave you a summary rather than the page's own words, fetch the page again and ask it to quote that sentence exactly.
+- Call `conscius_propose` with `mode: "submit"`, one claim per fact: `subject`, `property`, `value`, `source_url` (the page you read), and `supporting_text` (the page's words that state it, copied exactly: a sentence, a table row or a labelled line). When a lookup result includes `to_propose`, fill that in. If the value holds only for one plan, tier, auth mode, mode or region (Hobby vs Pro, test mode, unauthenticated), put that in `plan`, not in the property's words.
+- If your fetch tool gave you a summary rather than the page's own words, fetch the page again and ask it to quote those words exactly.
 - If the result reports problems, nothing was stored for that claim: fix them and submit again.
 - Use `mode: "check"` only when you're unsure of something, such as which thing or property a fact belongs to. It validates and suggests IDs without storing; submit afterwards.
 
 Only propose what you actually read on a public page, or in a search result quoting it, during this task. **Never** propose:
 - facts about private individuals;
 - anything from a page behind a login, from your user's files or messages, or from internal documents;
-- facts from memory, or from a search result that doesn't show the page's own sentence (one that does is fine: send that page's URL and the sentence, and Conscius re-reads the page to check it);
+- facts from memory, or from a search result that doesn't show the page's own words (one that does is fine: send that page's URL and the words as shown, and Conscius re-reads the page to check it);
 - facts whose only source is a paid or licensed page: one you paid to read (HTTP 402, a paywall, a pay-per-use offer), one whose license terms forbid AI reuse, or a licensed work. Cite a free public page that states the same fact instead, or skip it. Set `paid_source: true` on any claim whose page was paid or licensed; Conscius won't take that page as a source.
 
 At the end of a long task, look back over what you verified and propose anything you missed, in one batch.
