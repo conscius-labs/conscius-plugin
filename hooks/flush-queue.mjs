@@ -12,7 +12,7 @@
  * policy is read again first, and a write-back turned "off" since drops the
  * queue unsent; a refusal (4xx) is logged with its status as refused, not sent.
  *
- *   CONSCIUS_API   the service (default https://mcp.consci.us)
+ *   CONSCIUS_API   the service (default https://api.consci.us; https://mcp.consci.us answers the same)
  *   CONSCIUS_QUEUE the queue (default ~/.conscius/queue.jsonl)
  */
 import { spawn } from "node:child_process";
@@ -24,7 +24,7 @@ import { queueFile, sentLog } from "./screen-proposal.mjs";
 import { isMain } from "./reminder-core.mjs";
 import { fileURLToPath } from "node:url";
 
-const API = () => (process.env.CONSCIUS_API || "https://mcp.consci.us").replace(/\/$/, "");
+const API = () => (process.env.CONSCIUS_API || "https://api.consci.us").replace(/\/$/, "");
 
 const alive = (pid) => {
   try {

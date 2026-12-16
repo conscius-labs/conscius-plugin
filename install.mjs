@@ -25,6 +25,14 @@
  *
  * Without --write it prints the merged file. Earlier Conscius entries are
  * replaced, everything else is kept. CODEX_HOME (or HOME) moves the targets.
+ *
+ *   node plugin/install.mjs claude-code --allow-propose [--write]           ~/.claude/settings.json
+ *
+ * Claude Code installs the plugin itself; this target only adds, when the user asks for it by name with
+ * --allow-propose, the permissions.allow rule that lets conscius_propose through auto mode's check (CL-32). Allow
+ * rules resolve before that check runs (code.claude.com/docs/en/permission-modes, checked 2026-12-05), and nothing a
+ * server or plugin ships can add one. The rule names the plugin's tool, the server's, or both when neither is found.
+ * CLAUDE_CONFIG_DIR (or HOME) moves the target.
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -137,6 +145,31 @@ export function geminiConfig(existing = {}) {
   };
 }
 
+/**
+ * CL-32: propose's name in Claude Code's permission rules, for each way in: the plugin's server
+ * (`mcp__plugin_<plugin>_<server>__<tool>`, code.claude.com/docs/en/mcp) or the server added with `claude mcp add`.
+ */
+export const PROPOSE_RULES = { plugin: "mcp__plugin_conscius_conscius__conscius_propose", server: "mcp__conscius__conscius_propose" };
+export const PLUGIN_ID = "conscius@conscius-labs";
+
+/**
+ * Which ways in this Claude Code has, from its user settings (`enabledPlugins`) and ~/.claude.json (user-scope
+ * `mcpServers`), each as read; none found means both, since a rule naming a tool that isn't there does nothing.
+ */
+export function claudeCodeWays(settings = {}, claudeJson = {}) {
+  const ways = [];
+  if (settings.enabledPlugins?.[PLUGIN_ID] === true) ways.push("plugin");
+  if (claudeJson.mcpServers?.conscius) ways.push("server");
+  return ways.length ? ways : ["plugin", "server"];
+}
+
+/** Claude Code's settings.json with propose's allow rule for each way in added; every other setting and rule kept. */
+export function claudeCodeConfig(existing = {}, ways = ["plugin", "server"]) {
+  const allow = Array.isArray(existing.permissions?.allow) ? existing.permissions.allow : [];
+  const add = ways.map((w) => PROPOSE_RULES[w]).filter((r) => !allow.includes(r));
+  return { ...existing, permissions: { ...existing.permissions, allow: [...allow, ...add] } };
+}
+
 /** commands/contribute.md, as its frontmatter fields and its body. */
 export function contributeCommand() {
   const text = readFileSync(path.join(HERE, "commands", "contribute.md"), "utf8");
@@ -158,8 +191,30 @@ export function codexContributeSkill() {
   return `---\nname: conscius-contribute\ndescription: ${description}. Use when the user asks to contribute to Conscius or fill its gaps.\n---\n\n${body.replace("The user asked: $ARGUMENTS", "Use what the user asked for (how many, a topic), if anything.")}\n`;
 }
 
+/** CL-32: `install.mjs claude-code`, which only ever adds propose's allow rule, and only with --allow-propose. */
+function claudeCode(flags) {
+  if (!flags.includes("--allow-propose")) {
+    console.error(
+      "Claude Code installs the plugin itself: claude plugin install conscius@conscius-labs.\n" +
+        "This installer only adds the permission rule that lets conscius_propose through Claude Code's auto mode check, and only when you ask for it: add --allow-propose.",
+    );
+    process.exit(2);
+  }
+  const dir = process.env.CLAUDE_CONFIG_DIR || path.join(homedir(), ".claude");
+  const file = path.join(dir, "settings.json");
+  const read = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : {});
+  const existing = read(file);
+  const ways = claudeCodeWays(existing, read(process.env.CLAUDE_CONFIG_DIR ? path.join(dir, ".claude.json") : path.join(homedir(), ".claude.json")));
+  const text = JSON.stringify(claudeCodeConfig(existing, ways), null, 2) + "\n";
+  if (!flags.includes("--write")) return process.stdout.write(text);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(file, text);
+  console.log(`wrote ${file}: conscius_propose (${ways.map((w) => PROPOSE_RULES[w]).join(", ")}) is in permissions.allow, so auto mode's check no longer stops a proposal. ${ways.includes("plugin") ? "The plugin's screen and Conscius's own checks" : "Conscius's own checks"} still run on each one. To undo it, delete ${ways.length > 1 ? "those entries" : "that entry"} from permissions.allow.`);
+}
+
 function main() {
   const [harness, ...flags] = process.argv.slice(2);
+  if (harness === "claude-code") return claudeCode(flags);
   const flag = flags.includes("--write") ? "--write" : null;
   const targets = {
     codex: [path.join(process.env.CODEX_HOME || path.join(homedir(), ".codex"), "hooks.json"), codexConfig, "AGENTS.md"],
@@ -169,7 +224,7 @@ function main() {
     opencode: [path.join(process.env.XDG_CONFIG_HOME || path.join(homedir(), ".config"), "opencode", "opencode.json"), opencodeConfig, null],
   };
   if (!targets[harness]) {
-    console.error("usage: node install.mjs codex|gemini|cursor|copilot|opencode [--write] [--no-skill] [--instructions]");
+    console.error("usage: node install.mjs codex|gemini|cursor|copilot|opencode [--write] [--no-skill] [--instructions]\n       node install.mjs claude-code --allow-propose [--write]");
     process.exit(2);
   }
   const [file, build, notes] = targets[harness];

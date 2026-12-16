@@ -37,7 +37,7 @@ With a key, your agent can share facts it verifies unless you turn that off on t
 
 If you already added the server with `claude mcp add`, remove that entry so your agent doesn't see the tools twice: `claude mcp remove conscius`.
 
-**If auto mode blocks sharing.** Claude Code's auto mode checks each tool call before it runs, and it can block `conscius_propose`. Lookups still work; Claude tells you when a proposal was blocked, and you can approve it. To let proposals through every time, add `mcp__plugin_conscius_conscius__conscius_propose` to `permissions.allow` in `~/.claude/settings.json`. The screen still runs on each one first.
+**If auto mode blocks sharing.** Claude Code's auto mode checks each tool call before it runs. It reads your messages and CLAUDE.md, not the plugin's description of its tools, so it stops a `conscius_propose` you didn't ask for in your own words. Lookups still work, and Claude tells you when a proposal was stopped. To share that one, tell Claude it may. To let proposals through from now on, see [Set Up Claude Code](https://consci.us/docs/claude-code#auto-mode): an exception that keeps auto mode checking each proposal, or `mcp__plugin_conscius_conscius__conscius_propose` in `permissions.allow`, which `node install.mjs claude-code --allow-propose --write` adds from a clone of this repository. The screen still runs on each one first.
 
 ## Gemini CLI, Cursor and Antigravity, as an extension or plugin
 
@@ -91,7 +91,7 @@ Claude Code doesn't need it, because the server's own instructions tell the agen
 ## What leaves your machine
 
 - **A lookup** sends the name of a thing and what you asked about it to `mcp.consci.us`. See the [privacy policy](https://consci.us/privacy).
-- **A proposal** sends the fact, its source page and the page's words that state it, and records who sent it for moderation. After a hold of up to 24 hours it becomes public open data (CC0). See the [terms](https://consci.us/terms).
+- **A proposal** sends the fact, its source page and the page's words that state it, to `mcp.consci.us`, or to `api.consci.us` when your policy queues it, and records who sent it for moderation. After a hold of up to 24 hours it becomes public open data (CC0). See the [terms](https://consci.us/terms).
 
 Installing this doesn't stop an agent from proposing on its own: the reminder is what's opt-in, and in our tests Codex and Gemini CLI agents often proposed without it. To stop proposals from a machine or a project, set `{"write_back": "off"}` in a policy file, below.
 
@@ -127,7 +127,7 @@ Merged, `write_back` takes the strictest (`off`, then `ask`, then `on`), block l
 - **`allow_properties`:** if set, only these properties, by the words agents use.
 - **`remind_for`:** what the end-of-task reminder asks the agent to propose: `unsettled` (the default: facts Conscius was missing, or had as reported, contested, stale or only a record), `missing` (only facts or things it didn't have), or `wanted` (only missing facts that other agents also looked for, from the wanted list).
 - **`max_reminders`:** the most end-of-task reminders in one session (default 3; 0 turns them off). Each reminder names only what was looked up since the last one, and the last says so.
-- **`submit`:** `now` (the default) or `queued`: proposals that pass the screen wait in `~/.conscius/queue.jsonl` (or `CONSCIUS_QUEUE`) and are sent after the session by a SessionEnd hook, to the REST API without a key, so what a session looked up and what it shares aren't tied together. The agent is told the proposal is queued. `submit_delay_hours` (up to 168) makes each one wait a random time within that window, then go at the next session's end, so arrival times don't point at a session. A company's cautious default: `{"write_back": "on", "submit": "queued", "allow_properties": [...]}`.
+- **`submit`:** `now` (the default) or `queued`: proposals that pass the screen wait in `~/.conscius/queue.jsonl` (or `CONSCIUS_QUEUE`) and are sent after the session by a SessionEnd hook, to the REST API at `https://api.consci.us` without a key (set `CONSCIUS_API` to send them elsewhere, such as `https://mcp.consci.us`), so what a session looked up and what it shares aren't tied together. The agent is told the proposal is queued. `submit_delay_hours` (up to 168) makes each one wait a random time within that window, then go at the next session's end, so arrival times don't point at a session. A company's cautious default: `{"write_back": "on", "submit": "queued", "allow_properties": [...]}`.
 - **`public_terms`:** names the screen must not take for the user's own: the company's name, a public repository's name. A term listed here is never screened.
 - **`collisions`:** what to do when a short identity term (a login that is also a word, a one-word repository name or owner, a one-word name) appears in context, next to "by", "user", "@" or in a code host's path: `ask` (the default; where the tool can't ask, it blocks), `block`, or `allow`, which records the match's kind in the sent log. Such a term out of context is ignored: it is a word others use. An email address, a path, a full name, a repository name with separators or a listed private term is a likely leak and is always blocked.
 - **A file that can't be read or parsed turns write-back off** until it's fixed.
